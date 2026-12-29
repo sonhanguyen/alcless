@@ -198,6 +198,25 @@ or
 alcless --plain bash
 ```
 
+### Sync ignores
+
+By default, `alclessctl shell` does not copy files that are ignored by git:
+a root `.gitignore` in the synced directory is respected, plus the built-in
+patterns `.git/`, `.hg/`, `.svn/`, `node_modules/`, `__pycache__/`,
+`.DS_Store` and `*.pyc`. The rules apply to both directions: ignored files
+are neither copied into the instance nor synced back onto the host, and
+files created inside the instance are subject to the same rules when they
+are synced back.
+
+To sync everything and ignore nothing, pass `--sync-all`:
+```
+alclessctl shell --sync-all default bash
+```
+
+Negation works as in gitignore: `!important.log` re-includes a file matched
+by an earlier pattern. Only the root `.gitignore` is read; nested
+`.gitignore` files are not interpreted.
+
 To remove the sandbox:
 ```
 alclessctl delete default

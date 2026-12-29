@@ -34,6 +34,7 @@ import (
 	"github.com/AkihiroSuda/alcless/pkg/rsync"
 	"github.com/AkihiroSuda/alcless/pkg/store"
 	"github.com/AkihiroSuda/alcless/pkg/sudo"
+	"github.com/AkihiroSuda/alcless/pkg/syncignore"
 	"github.com/AkihiroSuda/alcless/pkg/userutil"
 )
 
@@ -63,6 +64,7 @@ func New() *cobra.Command {
 	flags.String("workdir", "", "specify working directory")
 	flags.String("shell", "", "Shell interpreter, e.g. /bin/bash")
 	flags.Bool("read-only", false, "disable syncing back modified files")
+	flags.Bool("sync-all", false, "sync everything, ignoring .gitignore and common ignore patterns (default: respect them)")
 
 	return cmd
 }
@@ -82,6 +84,10 @@ func action(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	flagReadOnly, err := flags.GetBool("read-only")
+	if err != nil {
+		return err
+	}
+	flagSyncAll, err := flags.GetBool("sync-all")
 	if err != nil {
 		return err
 	}
@@ -149,6 +155,25 @@ func action(cmd *cobra.Command, args []string) error {
 		guestWD = flagWorkdir
 	}
 
+	var syncFilters []string
+	if !flagPlain && !flagSyncAll {
+		var err error
+		if syncFilters, err = syncignore.FiltersFor(hostWD); err != nil {
+			return fmt.Errorf("reading ignore patterns: %w", err)
+		}
+		if len(syncFilters) > 0 {
+			slog.DebugContext(ctx, "Sync ignore rules", "count", len(syncFilters))
+		}
+	}
+	// syncRsyncOpts applies the ignore rules to every rsync invocation, so
+	// ignored files are neither copied in nor synced back.
+	syncRsyncOpts := func(opts ...rsync.Opt) []rsync.Opt {
+		if len(syncFilters) > 0 {
+			opts = append(opts, rsync.WithFilters(syncFilters))
+		}
+		return opts
+	}
+
 	if !flagPlain {
 		const hint = "cd to a deeper directory, or run `alclessctl shell` with `--plain`"
 		hostHome, err := os.UserHomeDir()
@@ -169,7 +194,7 @@ func action(cmd *cobra.Command, args []string) error {
 		rsyncSrc := hostWD + string(os.PathSeparator)
 		rsyncDst := instName + ":" + guestWD
 		slog.InfoContext(ctx, "➡️Syncing the files", "src", rsyncSrc, "dst", rsyncDst)
-		rsyncCmd, err := rsync.Cmd(ctx, instName, rsyncSrc, rsyncDst)
+		rsyncCmd, err := rsync.Cmd(ctx, instName, rsyncSrc, rsyncDst, syncRsyncOpts()...)
 		if err != nil {
 			return err
 		}
@@ -210,7 +235,7 @@ func action(cmd *cobra.Command, args []string) error {
 		var dryRunResultWasEmpty bool
 		if flagTty {
 			slog.InfoContext(ctx, "⬅️Syncing the files back (dry run)", "src", rsyncSrc, "dst", rsyncDst)
-			rsyncCmd, err := rsync.Cmd(ctx, instName, rsyncSrc, rsyncDst, rsync.WithDryRun())
+			rsyncCmd, err := rsync.Cmd(ctx, instName, rsyncSrc, rsyncDst, syncRsyncOpts(rsync.WithDryRun())...)
 			if err != nil {
 				return err
 			}
@@ -232,7 +257,7 @@ func action(cmd *cobra.Command, args []string) error {
 			slog.InfoContext(ctx, "⬅️Nothing to sync back", "src", rsyncSrc, "dst", rsyncDst)
 		} else {
 			slog.InfoContext(ctx, "⬅️Syncing the files back", "src", rsyncSrc, "dst", rsyncDst)
-			rsyncCmd, err := rsync.Cmd(ctx, instName, rsyncSrc, rsyncDst)
+			rsyncCmd, err := rsync.Cmd(ctx, instName, rsyncSrc, rsyncDst, syncRsyncOpts()...)
 			if err != nil {
 				return err
 			}
