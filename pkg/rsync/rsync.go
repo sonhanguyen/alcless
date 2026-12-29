@@ -26,7 +26,8 @@ import (
 )
 
 type opts struct {
-	dryRun bool
+	dryRun  bool
+	filters []string
 }
 
 type Opt func(o *opts) error
@@ -34,6 +35,16 @@ type Opt func(o *opts) error
 func WithDryRun() Opt {
 	return func(o *opts) error {
 		o.dryRun = true
+		return nil
+	}
+}
+
+// WithFilters adds rsync filter rules (each one "--filter=<rule>"), so the
+// transfer respects ignore patterns. rsync evaluates the rules during its
+// own traversal in whichever direction the transfer runs.
+func WithFilters(rules []string) Opt {
+	return func(o *opts) error {
+		o.filters = append(o.filters, rules...)
 		return nil
 	}
 }
@@ -59,6 +70,9 @@ func Cmd(ctx context.Context, instName string, src, dst string, o ...Opt) (*exec
 	}
 	if opts.dryRun {
 		args = append([]string{"--dry-run"}, args...)
+	}
+	for _, rule := range opts.filters {
+		args = append(args, "--filter="+rule)
 	}
 	cmd := exec.CommandContext(ctx, "rsync", args...)
 	return cmd, nil
